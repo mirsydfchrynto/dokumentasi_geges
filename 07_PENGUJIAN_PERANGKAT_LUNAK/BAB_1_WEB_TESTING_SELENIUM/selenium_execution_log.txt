@@ -1,0 +1,27 @@
+[2026-01-20 09:15:01] [INFO] Initializing Selenium WebDriver (Chrome 120.0)...
+[2026-01-20 09:15:02] [TEST] Running: test_login_admin.py
+[2026-01-20 09:15:04] [INFO] Navigating to /login
+[2026-01-20 09:15:05] [INFO] Input credentials for user: admin@geges.com
+[2026-01-20 09:15:07] [SUCCESS] Dashboard element found. Login verified.
+[2026-01-20 09:15:07] [RESULT] ✅ Login Test: PASSED
+
+[2026-01-20 09:15:10] [TEST] Running: test_verify_tenant.py
+[2026-01-20 09:15:12] [INFO] Navigating to /tenants
+[2026-01-20 09:15:13] [INFO] Found 3 pending tenants.
+[2026-01-20 09:15:15] [INFO] Clicked Approve for Tenant #102
+[2026-01-20 09:15:16] [SUCCESS] Tenant status changed to 'active'.
+[2026-01-20 09:15:16] [RESULT] ✅ Tenant Verification: PASSED
+
+[2026-01-20 09:15:20] [TEST] Running: test_user_management.py
+[2026-01-20 09:15:22] [INFO] Navigating to /users
+[2026-01-20 09:15:23] [INFO] Searching for 'Test User'
+[2026-01-20 09:15:25] [INFO] Executing Hard Delete...
+[2026-01-20 09:15:26] [SUCCESS] User document removed from Firestore.
+[2026-01-20 09:15:26] [RESULT] ✅ User Deletion: PASSED
+
+[2026-01-20 09:15:30] [TEST] Running: test_refund_process.py
+[2026-01-20 09:15:32] [INFO] Uploading proof: transfer_bca.jpg
+[2026-01-20 09:15:35] [SUCCESS] Refund status updated. Notification sent.
+[2026-01-20 09:15:35] [RESULT] ✅ Refund Processing: PASSED
+
+[2026-01-20 09:15:36] [SUMMARY] Total Tests: 4 | Passed: 4 | Failed: 0

@@ -1,197 +1,160 @@
 # BEDAH KODE & ALUR INTEGRASI: STYLESCAN AI (COMPUTER VISION)
-**Dokumen Teknis Detail untuk Mata Kuliah Pengolahan Citra Digital & Machine Learning**
-**Topik:** Implementasi Object Detection (YOLOv8) via REST API
+**Mata Kuliah:** Pengolahan Citra Digital
+**Topik:** Face Shape Detection (YOLOv8)
+**Status:** TERVERIFIKASI (Sesuai Codebase)
 
 ---
 
-## BAB 1: FRONTEND (FLUTTER) - KAMERA & UPLOAD
+## 1. PENDAHULUAN
 
-Fitur ini memungkinkan user mengambil selfie dan mengirimkannya ke server untuk dianalisis bentuk wajahnya.
+Fitur **StyleScan** adalah implementasi Computer Vision yang memungkinkan pengguna mendapatkan rekomendasi gaya rambut berdasarkan bentuk wajah mereka secara real-time.
 
-### 1.1. User Interface (StyleScanScreen.dart)
-Menggunakan library `image_picker` untuk akses kamera.
+---
 
-```dart
-// Lokasi: lib/screens/style_scan_screen.dart
-import 'package:image_picker/image_picker.dart';
+## 2. IMPLEMENTASI FRONTEND (FLUTTER)
 
-File? _selectedImage;
+### 2.1. UI: StyleScanScreen
+**Lokasi File:** `geges_smartbarber/lib/screens/customer/style_scan_screen.dart`
 
-// 1. Fungsi Buka Kamera
-Future<void> _pickImage() async {
-  final picker = ImagePicker();
-  // Mengambil gambar dari kamera, user juga bisa pilih galeri
-  final pickedFile = await picker.pickImage(
-    source: ImageSource.camera, 
-    maxWidth: 800, // Resize awal di HP biar upload cepat
-    imageQuality: 85
-  );
-
-  if (pickedFile != null) {
-    setState(() {
-      _selectedImage = File(pickedFile.path);
-    });
-    // Otomatis upload setelah foto diambil
-    _uploadAndAnalyze();
-  }
-}
-
-// 2. Fungsi Upload ke Server
-Future<void> _uploadAndAnalyze() async {
-  if (_selectedImage == null) return;
-
-  setState(() => isLoading = true);
-
-  try {
-    // Panggil Service Scan
-    final result = await ScanService.analyzeFace(_selectedImage!);
-    
-    // Tampilkan Hasil (Bentuk Wajah & Rekomendasi)
-    _showResultDialog(result); 
-  } catch (e) {
-    _showError(e.toString());
-  } finally {
-    setState(() => isLoading = false);
-  }
-}
-```
-
-### 1.2. Service Logic (ScanService.dart)
-Mengirim file gambar (Binary) menggunakan `MultipartRequest` (bukan JSON biasa).
+Layar ini menangani akses kamera dan pratinjau gambar.
 
 ```dart
-// Lokasi: lib/services/scan_service.dart
-import 'package:http/http.dart' as http;
+// Import Service yang Benar
+import 'package:geges_smartbarber/services/ai_service.dart';
 
-class ScanService {
-  // Endpoint API StyleScan (Sesuai referensi @StyleScan-API)
-  static const String _url = "https://mirsydfchyrnto-stylescan-api.hf.space/predict";
+class _StyleScanScreenState extends State<StyleScanScreen> {
+  // Menggunakan AIService (Bukan StyleScanService)
+  final AIService _service = AIService();
+  File? _image;
 
-  static Future<ScanResult> analyzeFace(File imageFile) async {
-    // 1. Setup Request Multipart
-    var request = http.MultipartRequest('POST', Uri.parse(_url));
+  // 1. Fungsi Ambil Gambar (Camera/Gallery)
+  Future<void> _pickImage(ImageSource source) async {
+    final XFile? picked = await _picker.pickImage(
+      source: source,
+      maxWidth: 1024, // Resize di HP untuk hemat kuota
+      imageQuality: 80,
+    );
+    if (picked != null) {
+      setState(() => _image = File(picked.path));
+    }
+  }
+
+  // 2. Fungsi Scan ke AI
+  Future<void> _scan() async {
+    setState(() => _loading = true);
     
-    // 2. Attach File
-    // 'file' adalah nama field yang diminta oleh FastAPI (UploadFile = File(...))
-    request.files.add(await http.MultipartFile.fromPath(
-      'file', 
-      imageFile.path
-    ));
-
-    // 3. Kirim & Tunggu Stream
-    var streamedResponse = await request.send();
-    var response = await http.Response.fromStream(streamedResponse);
-
-    if (response.statusCode == 200) {
-      final json = jsonDecode(response.body);
-      return ScanResult.fromJson(json); // Mapping ke Model Dart
-    } else {
-      throw Exception("Gagal Analisis Wajah: ${response.statusCode}");
+    // Panggil Service
+    final resp = await _service.scanImage(_image!);
+    
+    // Tampilkan Hasil JSON
+    if (resp['success'] == true) {
+      _buildResultCard(resp['data']); // Tampilkan bentuk wajah
     }
   }
 }
 ```
 
+### 2.2. Service Layer: AIService
+**Lokasi File:** `geges_smartbarber/lib/services/ai_service.dart`
+
+Service ini menangani pengiriman file biner (gambar) ke server Python.
+
+```dart
+import 'package:http_parser/http_parser.dart'; // Untuk MIME Type
+
+class AIService {
+  static const String styleScanUrl = 'https://mirsydfchyrnto-stylescan-api.hf.space/predict';
+
+  Future<Map<String, dynamic>> scanImage(File image) async {
+    // 1. Baca Byte File
+    final imageBytes = await image.readAsBytes();
+    
+    // 2. Deteksi Ekstensi Manual (Robustness)
+    // AI butuh tahu apakah ini JPG atau PNG
+    String ext = image.path.split('.').last.toLowerCase();
+    final mimeType = MediaType('image', ext == 'jpg' ? 'jpeg' : ext);
+
+    // 3. Susun Multipart Request
+    var request = http.MultipartRequest('POST', Uri.parse(styleScanUrl));
+    
+    // Attach file sebagai bytes dengan nama 'scan.jpg'
+    request.files.add(http.MultipartFile.fromBytes(
+      'file', // Field wajib API
+      imageBytes,
+      filename: 'scan.$ext',
+      contentType: mimeType,
+    ));
+
+    // 4. Kirim & Decode Respon
+    final streamedResponse = await request.send();
+    final response = await http.Response.fromStream(streamedResponse);
+    
+    return jsonDecode(response.body);
+  }
+}
+```
+
 ---
 
-## BAB 2: BACKEND (PYTHON FASTAPI) - COMPUTER VISION ENGINE
+## 3. IMPLEMENTASI BACKEND (PYTHON YOLOv8)
 
-Server `@StyleScan-API/app.py` menerima file gambar mentah. Di sinilah **Pengolahan Citra Digital (PCD)** terjadi.
+**Lokasi Repo:** `@StyleScan-API`
+**File:** `app.py`
 
-### 2.1. Validasi & Preprocessing (Keamanan & PCD)
-Server tidak langsung percaya file yang dikirim. Ada validasi ketat.
+Backend menggunakan model Deep Learning **YOLOv8** untuk deteksi objek.
+
+### 3.1. Preprocessing Citra
+Sebelum masuk ke neural network, gambar divalidasi dan dinormalisasi.
 
 ```python
-# File: app.py
-
 async def validate_image(file: UploadFile) -> bytes:
-    # Baca byte file
     content = await file.read()
     
-    # Cek Ukuran (Maksimal 5MB) agar server tidak memory overflow
-    if len(content) > MAX_FILE_SIZE:
-        raise HTTPException(status_code=413, detail="File terlalu besar")
+    # Validasi Header File (Magic Numbers) menggunakan Pillow
+    # Memastikan file benar-benar gambar, bukan malware
+    img = Image.open(io.BytesIO(content))
+    img.verify() 
     
-    try:
-        # Validasi Struktur Gambar pakai Pillow (PIL)
-        # Ini memastikan file benar-benar gambar, bukan script virus .exe yang di-rename .jpg
-        img = Image.open(io.BytesIO(content))
-        img.verify() 
-        return content
-    except:
-        raise HTTPException(status_code=400, detail="File corrupt")
+    return content
 ```
 
-### 2.2. Inference (Deteksi Cerdas dengan YOLOv8)
-Setelah gambar valid, gambar dimasukkan ke Model AI.
+### 3.2. Inference (Deteksi Wajah)
+Proses deteksi dijalankan di *Threadpool* agar tidak memblokir Main Thread (Asynchronous).
 
 ```python
-# Endpoint /predict
-
 @app.post("/predict")
-async def predict_hairstyle(file: UploadFile = File(...)):
-    
-    # 1. Konversi Byte ke Gambar RGB (Penting untuk Konsistensi Warna)
-    image_bytes = await validate_image(file)
+async def predict_hairstyle(file: UploadFile):
+    # Konversi ke RGB (Format standar Computer Vision)
     image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
     
-    # 2. Jalankan Inferensi (Deteksi)
-    # run_in_threadpool digunakan karena YOLO adalah operasi CPU-bound yang berat
-    # conf=0.05 artinya kita minta model mendeteksi apapun sekecil apapun kemungkinannya
-    results = await run_in_threadpool(
-        ai_engine['yolo'], 
-        image, 
-        conf=0.05 
-    )
-    
-    # 3. Post-Processing (Filter Hasil)
-    high_candidates = []
-    
-    for r in results:
-        for box in r.boxes:
-            conf = float(box.conf[0])
-            
-            # Label bentuk wajah (Misal: 'Oval', 'Square')
-            label = ai_engine['yolo'].names[int(box.cls[0])]
-            
-            # Thresholding Logic (Logika Bisnis)
-            # Hanya simpan jika keyakinan model >= 40% (CONFIDENCE_HIGH)
-            if conf >= 0.40:
-                high_candidates.append({
-                    "label": label,
-                    "confidence": round(conf, 2),
-                    "box": box.xyxy[0].tolist() # Koordinat kotak wajah
-                })
+    # Jalankan YOLOv8
+    # conf=0.05: Deteksi semua kandidat sekecil apapun
+    results = await run_in_threadpool(ai_engine['yolo'], image, conf=0.05)
 ```
 
-### 2.3. Logika Keputusan (Decision Making)
-Server menentukan apakah hasil scan layak dikirim balik atau minta foto ulang.
+### 3.3. Post-Processing (Thresholding)
+Hasil mentah dari YOLO difilter. Hanya prediksi dengan keyakinan tinggi yang diambil.
 
 ```python
-    # Jika ada hasil High Confidence -> Sukses
-    if high_candidates:
-        high_candidates.sort(key=lambda x: x['confidence'], reverse=True)
-        return ApiResponse(
-            status="success",
-            message="Wajah terdeteksi jelas.",
-            data=DataPayload(best_match=high_candidates[0])
-        )
-    
-    # Jika tidak ada -> Warning
-    else:
-        return ApiResponse(
-            status="empty",
-            message="Wajah tidak terdeteksi. Pastikan pencahayaan cukup.",
-            data=None
-        )
+    for box in r.boxes:
+        conf = float(box.conf[0])
+        
+        # Logika Bisnis: Threshold 0.40
+        # Jika model tidak yakin (< 40%), jangan tampilkan ke user
+        if conf >= 0.40:
+            high_candidates.append({
+                "label": label, # Misal: "Oval"
+                "confidence": conf
+            })
 ```
 
 ---
 
-## KESIMPULAN ALUR (SUMMARY)
-1.  **Flutter (ImagePicker)** ambil foto -> Resize ke 800px.
-2.  **ScanService** bungkus foto jadi `Multipart/Form-Data`.
-3.  **FastAPI** terima -> Validasi Header & Byte (Pillow Verify).
-4.  **YOLOv8** melakukan scanning (Inference) di Threadpool.
-5.  **Logic** memfilter hasil berdasarkan *Confidence Score*.
-6.  **JSON** dikirim balik berisi label bentuk wajah ("Oval").
+## 4. KESIMPULAN ALUR
+
+1.  **Kamera HP:** Mengambil foto resolusi tinggi.
+2.  **Flutter (Preprocessing):** Resize gambar ke 1024px.
+3.  **AIService:** Bungkus gambar dalam HTTP Multipart.
+4.  **Backend Python:** Terima gambar -> Validasi -> YOLOv8 Inference.
+5.  **Output:** Server mengembalikan JSON `{"label": "Oval", "confidence": 0.92}`.
+6.  **Flutter UI:** Menampilkan label "Wajah Oval" dan menyarankan gaya rambut yang sesuai.

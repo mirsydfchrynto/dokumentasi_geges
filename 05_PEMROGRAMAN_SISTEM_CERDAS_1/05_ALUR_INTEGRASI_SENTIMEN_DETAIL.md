@@ -1,82 +1,116 @@
-# BEDAH KODE & ALUR INTEGRASI: TEXT CLASSIFICATION (SENTIMEN)
-**Dokumen Teknis Detail untuk Mata Kuliah Machine Learning**
+# BEDAH KODE & ALUR INTEGRASI: KLASIFIKASI TEKS (SENTIMENT ANALYSIS)
+**Mata Kuliah:** Pemrograman Sistem Cerdas 1
 **Topik:** Hybrid Sentiment Analysis (Regex + TF-IDF)
+**Status:** TERVERIFIKASI (Sesuai Codebase)
 
 ---
 
-## BAB 1: FRONTEND (FLUTTER) - FORM ULASAN
+## 1. PENDAHULUAN & LOGIKA BISNIS
 
-Fitur ini muncul setelah transaksi selesai ("Served"), meminta user memberikan rating dan komentar.
+Fitur ini bertujuan untuk melakukan analisis otomatis terhadap ulasan yang diberikan pelanggan.
+**Logika Cerdas:** Sistem tidak hanya menyimpan ulasan, tetapi "membacanya" terlebih dahulu menggunakan AI. Jika AI mendeteksi sentimen positif atau negatif yang kuat, ulasan tersebut akan diproses khusus (misalnya ditandai untuk laporan). Jika netral/biasa saja, sistem bisa memilih untuk mengabaikannya atau menyimpannya sebagai data standar.
 
-### 1.1. User Interface (ReviewDialog.dart)
-Form sederhana dengan validasi input.
+---
+
+## 2. IMPLEMENTASI FRONTEND (FLUTTER)
+
+Interaksi dimulai dari layar pemberian rating setelah transaksi selesai.
+
+### 2.1. UI: AppRatingScreen
+**Lokasi File:** `geges_smartbarber/lib/screens/customer/app_rating_screen.dart`
+
+Layar ini menangkap input bintang (`_rating`) dan teks komentar (`_feedbackController`).
 
 ```dart
-// Lokasi: lib/widgets/review_dialog.dart
+// Snippet Implementasi UI
+class _AppRatingScreenState extends State<AppRatingScreen> {
+  // Controller untuk teks input
+  final TextEditingController _feedbackController = TextEditingController();
+  
+  // Service yang menghubungkan ke Backend
+  final RatingService _ratingService = RatingService();
 
-final TextEditingController _commentController = TextEditingController();
-double _rating = 5.0;
-
-// 1. Tombol Submit
-ElevatedButton(
-  onPressed: () async {
-    // Validasi panjang komentar (Minimal 5 karakter)
-    if (_commentController.text.length < 5) {
-      return showToast("Tulis ulasan minimal 5 huruf ya!");
+  Future<void> _submit() async {
+    // 1. Validasi Input (Wajib isi kritik saran)
+    if (_feedbackController.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Kritik dan saran wajib diisi')),
+      );
+      return;
     }
 
-    // Panggil Service
-    _submitReview();
-  },
-  child: Text("Kirim Ulasan"),
-)
+    // 2. Membungkus data ke Model
+    final rating = AppRating(
+      userId: user.uid,
+      rating: _rating,
+      feedback: _feedbackController.text.trim(), // Teks ulasan
+      createdAt: DateTime.now(),
+      // ... field lain
+    );
 
-// 2. Fungsi Submit
-Future<void> _submitReview() async {
-  final reviewText = _commentController.text;
-  
-  // Kirim ke AI untuk dianalisis
-  final sentiment = await ReviewService.analyzeSentiment(reviewText);
-  
-  // Jika sentimen Negatif, mungkin kita mau tampilkan form "Komplain" tambahan
-  if (sentiment.prediction == 'negatif') {
-    _showApologyDialog(); // "Maaf atas ketidaknyamanan Anda..."
+    // 3. Panggil Service untuk dikirim ke AI & Database
+    await _ratingService.submitRating(rating);
   }
-  
-  // Simpan ke Firebase (Database utama)
-  await FirestoreService.saveReview(reviewText, _rating, sentiment.prediction);
 }
 ```
 
-### 1.2. Service Logic (ReviewService.dart)
-Mengirim teks JSON ke API Analisis Sentimen.
+### 2.2. Service Layer: RatingService
+**Lokasi File:** `geges_smartbarber/lib/services/rating_service.dart`
+
+Ini adalah bagian krusial. Service ini bertindak sebagai "Decision Maker" di sisi klien. Ia menghubungi API AI dulu, baru memutuskan apakah data perlu disimpan ke Firestore.
 
 ```dart
-// Lokasi: lib/services/review_service.dart
 import 'package:http/http.dart' as http;
 
-class ReviewService {
-  // Endpoint API Sentimen (Sesuai referensi @review-api)
-  static const String _url = "https://mirsydfchyrnto-review-api.hf.space/predict";
+class RatingService {
+  // Endpoint API Sentimen di Hugging Face
+  static const String _sentimentApiUrl = 'https://mirsydfchyrnto-review-api.hf.space/predict';
 
-  static Future<SentimentResult> analyzeSentiment(String text) async {
+  Future<void> submitRating(AppRating rating) async {
     try {
-      final response = await http.post(
-        Uri.parse(_url),
-        headers: {"Content-Type": "application/json"},
-        body: jsonEncode({
-          "review": text // Key harus 'review' sesuai Pydantic di Python
-        }),
-      );
-
-      if (response.statusCode == 200) {
-        return SentimentResult.fromJson(jsonDecode(response.body));
+      // LANGKAH 1: Analisis Sentimen via API
+      final sentimentResult = await _analyzeSentiment(rating.feedback);
+      
+      final prediction = sentimentResult['prediction']; // 'positif' / 'negatif' / 'netral'
+      final confidence = sentimentResult['confidence'];
+      
+      // LANGKAH 2: Logika Filter Cerdas (Business Logic Innovation)
+      // Hanya simpan ke database khusus jika sentimennya KUAT (Positif/Negatif).
+      // Data netral/ambigu dianggap noise dan tidak diprioritaskan.
+      if (prediction == 'positif' || prediction == 'negatif') {
+         
+         // Siapkan data JSON
+         final data = rating.toJson();
+         
+         // Perkaya data dengan hasil AI (Enrichment)
+         data['sentiment'] = prediction;
+         data['sentimentConfidence'] = confidence;
+         
+         // Simpan ke Cloud Firestore
+         await _firestore.collection('app_ratings').add(data);
+         
       } else {
-        // Fallback jika AI error: Anggap Netral
-        return SentimentResult(prediction: 'netral', confidence: 0.0);
+        // Skip penyimpanan jika hasil tidak signifikan
+        debugPrint('⚠️ SKIPPED: Sentiment is "$prediction".');
+        return;
       }
     } catch (e) {
-      return SentimentResult(prediction: 'netral', confidence: 0.0);
+      rethrow;
+    }
+  }
+
+  // Fungsi Privat untuk Request HTTP
+  Future<Map<String, dynamic>> _analyzeSentiment(String text) async {
+    final response = await _client.post(
+      Uri.parse(_sentimentApiUrl),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'review': text}), // Payload sesuai Pydantic Backend
+    );
+
+    if (response.statusCode == 200) {
+      return jsonDecode(response.body);
+    } else {
+      throw Exception('Sentiment analysis failed');
     }
   }
 }
@@ -84,92 +118,63 @@ class ReviewService {
 
 ---
 
-## BAB 2: BACKEND (PYTHON FASTAPI) - HYBRID CLASSIFIER
+## 3. IMPLEMENTASI BACKEND (PYTHON FASTAPI)
 
-Server `@review-api/main.py` menggunakan dua lapis otak: **Rule-Based** (Kamus) dan **Machine Learning** (Statistik).
+**Lokasi Repo:** `@review-api`
+**File:** `main.py`
 
-### 2.1. Validasi Input
-Menggunakan Pydantic untuk memastikan data bersih.
+Backend menggunakan pendekatan **Hybrid AI** yang menggabungkan kecepatan Regex dengan kecerdasan Statistik.
 
+### 3.1. Validasi Data
+Menggunakan Pydantic untuk memastikan input valid sebelum diproses.
 ```python
 class ReviewInput(BaseModel):
-    # Minimal 5 karakter, contoh input yang valid
-    review: str = Field(..., min_length=5, example="Tempatnya nyaman banget")
+    review: str = Field(..., min_length=5) # Minimal 5 karakter
 ```
 
-### 2.2. Tahap 1: Domain Knowledge Filter (Layer Pertahanan)
-Sebelum dianalisis sentimennya, kita cek dulu: *Apakah ini review tentang barbershop?*
-
+### 3.2. Layer 1: Domain Knowledge & Rule-Based
+Sistem mengecek apakah ulasan relevan dengan konteks Barbershop.
 ```python
-# Class DomainKnowledge
-
-@staticmethod
-def check_domain_relevance(text: str) -> bool:
-    # Set kata kunci: cukur, rambut, antrian, mahal, murah, dll
-    words = set(text.split())
-    # Cek irisan (intersection) antara kata di teks user dengan kata kunci
-    return bool(words.intersection(DomainKnowledge.DOMAIN_KEYWORDS))
-
-# Di dalam fungsi predict():
-clean_text = DomainKnowledge.preprocess_text(raw_text)
-
+# Cek apakah ada kata kunci 'cukur', 'rambut', 'antrian', dll.
 if not DomainKnowledge.check_domain_relevance(clean_text):
-    # Jika user review "Nasi goreng enak", sistem tolak.
-    return {"prediction": "di_luar_konteks", "is_domain_relevant": False}
-```
+    return {"prediction": "di_luar_konteks"}
 
-### 2.3. Tahap 2: Rule-Based Analysis (Hard Rules)
-Ini adalah **Inovasi** kami. ML kadang salah paham, tapi Regex (Pola Teks) tidak pernah bohong untuk kasus spesifik.
-
-```python
-# Cek Pola Negatif dulu (Prioritas Tinggi untuk Komplain)
-# Contoh pola: "aplikasi error", "gagal login", "mengecewakan"
+# Cek Pola Regex Pasti (Misal: "error", "gagal", "rusak")
 rule_sentiment, match_pattern = DomainKnowledge.analyze_rule_based(clean_text)
-
 if rule_sentiment:
-    # Jika ketemu pola pasti, LANGSUNG return. Jangan buang resource ke ML.
-    return {
-        "prediction": rule_sentiment, # misal: "negatif"
-        "confidence": 1.0,            # Yakin 100%
-        "method": f"rule_based_match: {match_pattern}" 
-    }
+    # Jika pola ditemukan, langsung kembalikan hasil (Confidence 1.0)
+    return {"prediction": rule_sentiment, "confidence": 1.0}
 ```
 
-### 2.4. Tahap 3: Machine Learning Inference (Soft Rules)
-Jika lolos dari Regex (kalimatnya ambigu/unik), barulah AI bekerja.
-
+### 3.3. Layer 2: Machine Learning (Scikit-Learn)
+Jika tidak ada pola pasti, model statistik bekerja.
 ```python
-# Jika tidak ada rule yang cocok, masuk ke Scikit-Learn
-try:
-    # 1. Transformasi Teks ke Angka (TF-IDF Vectorizer)
-    # Ini mengubah kata menjadi bobot statistik
-    vector = self.ai_engine.tfidf.transform([clean_text])
-    
-    # 2. Prediksi Probabilitas
-    # predict_proba mengembalikan array [prob_negatif, prob_netral, prob_positif]
-    probs = self.ai_engine.model.predict_proba(vector)[0]
-    max_prob = np.max(probs) # Ambil probabilitas tertinggi
-    pred_label = self.ai_engine.model.classes_[np.argmax(probs)] # Ambil labelnya
+# Transformasi Teks ke Angka (TF-IDF)
+vector = self.ai_engine.tfidf.transform([clean_text])
 
-    # 3. Thresholding Logic
-    # Jika AI ragu-ragu (confidence < 55%), lebih baik bilang "Netral" daripada salah tebak.
-    if max_prob >= 0.55:
-        final_prediction = pred_label
-    else:
-        final_prediction = "netral_atau_ambigu"
+# Prediksi Probabilitas
+probs = self.ai_engine.model.predict_proba(vector)[0]
+max_prob = np.max(probs)
 
-    return {
-        "prediction": final_prediction,
-        "confidence": round(float(max_prob), 4),
-        "method": "machine_learning"
-    }
+# Thresholding 0.55 (Agar AI tidak 'sotoy')
+if max_prob >= 0.55:
+    return pred_label
+else:
+    return "netral_atau_ambigu"
 ```
 
 ---
 
-## KESIMPULAN ALUR (SUMMARY)
-1.  **Flutter** kirim teks ulasan.
-2.  **FastAPI** cek: "Apakah ini soal Barbershop?". Kalau bukan, stop.
-3.  **FastAPI** cek: "Apakah ada kata kasar/error pasti?". Kalau ada, vonis **Negatif (Rule Based)**.
-4.  **Scikit-Learn** (jika lolos): Ubah ke TF-IDF -> Hitung Probabilitas.
-5.  Hasil sentimen dikembalikan ke Flutter untuk menentukan aksi selanjutnya (misal: minta maaf jika negatif).
+## 4. KESIMPULAN ALUR DATA
+
+1.  **User Input:** "Pelayanan sangat ramah, potongannya rapi!"
+2.  **Flutter:** Kirim teks ke API Hugging Face.
+3.  **Backend:**
+    *   Cek kata kunci -> Relevan.
+    *   Cek Rule -> Tidak ada kata "error".
+    *   Cek ML -> Probabilitas "Positif" 0.95.
+    *   Return: `{"prediction": "positif", "confidence": 0.95}`.
+4.  **RatingService:** Menerima "positif".
+5.  **Firestore:** Karena "positif", data disimpan ke database untuk ditampilkan di Dashboard Admin.
+
+Dokumentasi ini menunjukkan integrasi penuh dari UI Mobile, Logika Bisnis (Service), hingga Kecerdasan Buatan di Cloud.
